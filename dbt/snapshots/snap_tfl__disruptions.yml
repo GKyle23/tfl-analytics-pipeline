@@ -1,0 +1,12 @@
+version: 2
+
+# Same idea as stg_tfl__disruptions__history, done the dbt snapshot way, for
+# comparison. It snapshots the current-state model, so it only sees whatever is
+# current at the moment `dbt snapshot` / `dbt build` runs.
+snapshots:
+  - name: snap_tfl__disruptions
+    relation: ref('stg_tfl__disruptions_merge')
+    config:
+      unique_key: disruption_key
+      strategy: check
+      check_cols: ['last_update']

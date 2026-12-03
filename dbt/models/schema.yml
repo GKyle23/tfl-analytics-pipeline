@@ -40,3 +40,15 @@ models:
         data_tests:
           - not_null
   
+  - name: stg_tfl__disruptions__history
+    description: >
+      Append-only history, one row per (disruption_key, last_update). Uniqueness
+      of that pair is checked by tests/assert_history_one_row_per_version.sql.
+    columns:
+      - name: disruption_key
+        data_tests:
+          - not_null
+      - name: fetched_at
+        description: "First fetch that showed this version (partition column)."
+        data_tests:
+          - not_null
