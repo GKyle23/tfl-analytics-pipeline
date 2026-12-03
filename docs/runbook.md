@@ -71,7 +71,7 @@ A `200` from the Scheduler job does not prove a feed works: it only means the se
 
 dbt runs as a Cloud Run **Job** (not a service: it runs `dbt build` to completion and exits). The `cloud` target in `dbt/profiles.yml` reads `DBT_GCP_PROJECT` and writes each model to its `+schema` (`staging`, ...) using the job's service account. `dev` (the default) writes everything to `dbt_dev` using your own login. See `dbt/macros/generate_schema_name.sql`.
 
-**Status:** the job `dbt-build` exists in `tfl-data-pipeline-stg` (`us-central1`) and has been run by hand successfully (8/8 passing: 1 model, 7 tests). It is **not scheduled yet** and runs a one-off `:test` image, not a pinned build.
+**Status:** the job `dbt-build` exists in `tfl-data-pipeline-stg` (`us-central1`) and runs every 30 minutes (:12 and :42 UTC) via the Scheduler job `dbt-build-30min`. Runs are passing (1 model, 7 tests). It runs a one-off `:test` image, not a pinned build, so see "Build and deploy" before changing models.
 
 ```bash
 PROJECT=tfl-data-pipeline-stg        # project dbt writes to
@@ -132,9 +132,9 @@ gcloud run jobs execute dbt-build --project $PROJECT --region $REGION --wait
 
 Logs are in Cloud Logging under the job. A failing test fails the job, which shows as a failed execution. To run the same project locally: `cd dbt && dbt build` (uses `dev` and `dbt_dev`).
 
-### Schedule (not created yet)
+### Schedule
 
-Same cadence as the legacy merge (:12 and :42):
+Created, with the same cadence as the legacy merge (:12 and :42). The Cloud Scheduler API had to be enabled in the project first, and the very first manual run took about 3 minutes to start while the Scheduler service agent was provisioned; later runs start on time. To run it now: `gcloud scheduler jobs run dbt-build-30min --project $PROJECT --location $REGION`.
 
 ```bash
 gcloud scheduler jobs create http dbt-build-30min \
@@ -223,7 +223,7 @@ SELECT MAX(fetched_at) FROM `tfl-data-pipeline.landing.tfl-disruptions-raw`;
 - Scheduled-query SQL is pasted by hand from `sql/`; nothing enforces that they match.
 - Weather and core are full rebuilds; convert to MERGE when volume warrants.
 - No reject table; uncastable rows are silently dropped at staging.
-- The dbt image is built by hand (`gcloud builds submit`) and the job is unscheduled; there is no CI running `dbt build` on pull requests and nothing redeploys the job on merge.
+- The dbt image is built by hand (`gcloud builds submit`); there is no CI running `dbt build` on pull requests and nothing redeploys the job on merge, so model changes don't reach the scheduled job until someone rebuilds the image. A failed run only shows as a failed execution; nothing alerts on it.
 - `TFL_APP_KEY` is a plain-text environment variable on the TfL service. Move it to Secret Manager (`--set-secrets`) and rotate the key.
 - The ingestion triggers can't tell you a feed has gone quiet: add an alert on landing freshness (`MAX(fetched_at)`) so a stalled feed is noticed in hours, not days.
 - The legacy `staging.stg_tfl__disruptions` has duplicate keys from its bootstrap load.
