@@ -7,7 +7,8 @@
             'field': 'created',
             'data_type': 'timestamp',
             'granularity': 'day'
-        }
+        },
+        alias='stg_tfl__disruptions'
     )
 }}
 
@@ -17,6 +18,9 @@ landing raw table. disruption_key makes re-runs idempotent.
 
 Partitioned by DATE(created) (day granularity on the TIMESTAMP column).
 Incremental runs read only the last 7 days of landing by fetched_at.
+
+The model keeps its historical name (it is referenced by the core model and the
+snapshot) but is aliased to the table name downstream readers expect.
 */
 
 WITH source AS (

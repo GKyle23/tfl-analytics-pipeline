@@ -122,7 +122,7 @@ Ingestion runs once, in prod. Dev and staging build their own `staging` / `core`
 
 ### Orchestration
 
-Ingestion is triggered by Cloud Scheduler → Cloud Run (prod). Transformations run as **BigQuery scheduled queries** in each environment, each pointing at the matching file in `sql/`:
+Ingestion is triggered by Cloud Scheduler → Cloud Run (prod). Transformations run as a dbt build on a Cloud Run Job (`dbt-build`, every 30 min at :12 and :42), triggered by Cloud Scheduler; see `dbt/` and `docs/runbook.md`. The BigQuery scheduled queries below are the previous implementation: disabled, kept only as a rollback path, and scheduled for removal along with `sql/`:
 
 | Order | Scheduled query | SQL file | Cadence | Writes |
 |---|---|---|---|---|
@@ -131,7 +131,7 @@ Ingestion is triggered by Cloud Scheduler → Cloud Run (prod). Transformations 
 | 3 | Weather hourly rebuild | `stg_weather__hourly_bootstrap.sql` | hourly (:29) | `staging.stg_weather__hourly` |
 | 4 | Core join rebuild | `core_tfl__disruptions__weather.sql` | hourly (:30) | `core.core_tfl__disruptions__weather` |
 
-Landing tables are external tables over the GCS archive, so there is no load step; new files are visible to the next scheduled run. Queries are independent (no DAG); the minute offsets are what keep core downstream of staging. The SQL in `sql/` is the source of truth — update the file, then paste it into the scheduled query.
+Landing tables are external tables over the GCS archive, so there is no load step; new files are visible to the next scheduled run. Queries are independent (no DAG); the minute offsets are what keep core downstream of staging. The dbt models in `dbt/models/` are the source of truth; `sql/` is legacy.
 
 - `main` → stable; feature branches → development
 

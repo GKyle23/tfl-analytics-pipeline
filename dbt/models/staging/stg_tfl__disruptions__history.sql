@@ -8,8 +8,7 @@
             'data_type': 'timestamp',
             'granularity': 'day'
         },
-        cluster_by=['disruption_key'],
-        alias='stg_tfl__disruptions__history_dbt'
+        cluster_by=['disruption_key']
     )
 }}
 
@@ -21,9 +20,6 @@ Append-only comes from the anti-join at the bottom, not from the strategy
 (dbt-bigquery has no 'append'). Only unseen versions reach the MERGE, so it
 only ever inserts. The anti-join uses IS NOT DISTINCT FROM because last_update
 can be NULL, and the MERGE's own `=` on unique_key would never match NULL.
-
-Aliased with a _dbt suffix so it does not write into the legacy
-staging.stg_tfl__disruptions__history while the two run side by side.
 */
 
 WITH cleaned AS (
