@@ -7,8 +7,7 @@
             'field': 'weather_hour',
             'data_type': 'timestamp',
             'granularity': 'day'
-        },
-        alias='stg_weather__hourly_dbt'
+        }
     )
 }}
 
@@ -23,9 +22,6 @@ Dedupe keeps one row per hour: an observation always beats a forecast, then the
 latest fetch wins. The same rule holds across runs: an hour's observation is
 fetched after the hour ends, and forecasts of it are fetched before, so a later
 batch can never hold only a forecast for an hour already stored as observed.
-
-Aliased with a _dbt suffix so it does not overwrite the legacy
-staging.stg_weather__hourly while the two run side by side.
 */
 
 WITH cleaned AS (

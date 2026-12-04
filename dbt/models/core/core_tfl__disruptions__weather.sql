@@ -6,8 +6,7 @@
             'field': 'created',
             'data_type': 'timestamp',
             'granularity': 'day'
-        },
-        alias='core_tfl__disruptions__weather_dbt'
+        }
     )
 }}
 
@@ -15,9 +14,6 @@
 One row per disruption, left-joined to the observed weather for the hour the
 disruption was created. Weather columns are NULL when no observation exists for
 that hour yet. Rebuilt in full.
-
-Aliased with a _dbt suffix so it does not overwrite the legacy
-core.core_tfl__disruptions__weather while the two run side by side.
 */
 
 WITH disruptions AS (
