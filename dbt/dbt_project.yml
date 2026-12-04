@@ -24,4 +24,7 @@ clean-targets:         # directories to be removed by `dbt clean`
 
 models:
   tfl_pipeline:
-    +schema: staging
+    staging:
+      +schema: staging
+    core:
+      +schema: core

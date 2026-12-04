@@ -52,3 +52,24 @@ models:
         description: "First fetch that showed this version (partition column)."
         data_tests:
           - not_null
+
+  - name: stg_weather__hourly
+    description: >
+      One row per weather_hour, upserted incrementally. An observation beats a
+      forecast; otherwise the latest fetch wins.
+    columns:
+      - name: weather_hour
+        data_tests:
+          - unique
+          - not_null
+      - name: is_forecast
+        data_tests:
+          - not_null
+
+  - name: core_tfl__disruptions__weather
+    description: "One row per disruption, left-joined to observed weather for its creation hour."
+    columns:
+      - name: disruption_key
+        data_tests:
+          - unique
+          - not_null
