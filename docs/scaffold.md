@@ -1,4 +1,4 @@
- Scaffold & Environment Setup – TFL Analytics Pipeline
+# Scaffold & Environment Setup – TFL Analytics Pipeline
 
 This document defines the environment structure, naming conventions, and baseline setup for the **TFL Analytics Pipeline (WIP)**.
 
@@ -10,14 +10,14 @@ This pipeline ingests Transport for London (TFL) disruption data and enriches it
 
 **Key principles:**
 - ELT-first (BigQuery does the heavy lifting)
-- Simple, serverless orchestration (Cloud Run + scheduled triggers)
+- Simple, serverless orchestration (Cloud Run services and a Cloud Run Job, triggered by Cloud Scheduler)
 - Clear dataset layering for analytics engineering workflows
 - Designed as a portfolio-grade analytics engineering project
 
 **High-level flow:**
 1. APIs → Cloud Run ingestion scripts  
-2. Raw JSON → GCS + BigQuery landing tables  
-3. BigQuery transformations → staging → core → marts  
+2. Raw JSON → GCS, exposed in BigQuery as external `landing` tables  
+3. dbt (Cloud Run Job) → staging → core → mart  
 4. BI consumption via Looker / downstream tools  
 
 ---
@@ -32,44 +32,27 @@ Separate projects per environment for isolation and clarity:
 | **Staging** | `tfl-data-pipeline-stg` | Validation / QA |
 | **Prod** | `tfl-data-pipeline` (display name `tfl-data-pipeline-prod`) | Production workloads |
 
-Ingestion runs once, in prod. Its GCS bucket and `landing` dataset are the single raw source; dev and staging build their own `staging`/`core`/`marts` by reading prod's `landing` cross-project. SQL in this repo targets `-stg`.
+Ingestion runs once, in prod. Its GCS buckets and `landing` dataset are the single raw source; dev and staging build their own `staging`/`core`/`mart` by reading prod's `landing` cross-project. The dbt job currently runs only in `-stg`.
 
 ---
 
 ## 3. Orchestration (Cloud Run)
 
-The pipeline uses **Cloud Run**.
+The pipeline uses **Cloud Run**, triggered by Cloud Scheduler (see the [runbook](runbook.md) for jobs and cadences).
 
-- Python ingestion services deployed to Cloud Run
-- Triggered via:
-  - Cloud Scheduler (cron-based)
-  - Manual HTTP triggers (for testing/backfills)
-
-**Responsibilities:**
-- Fetch API data (TFL + Weather)
-- Apply light normalization (e.g. flattening, cleaning keys)
-- Write to GCS + BigQuery landing tables
+- **Ingestion services** (prod): fetch the TfL and weather APIs, apply light normalisation (flattening, cleaning keys), and write JSON to GCS.
+- **dbt job** (`dbt-build`, stg): runs `dbt build` and `dbt source freshness` every 30 minutes.
 
 ---
 
 ## 4. GCS Buckets
 
-Environment-specific raw data storage.
-
-**Structure:**
+Raw data lives in prod only, one bucket per feed:
 
 ```
-
-gs://tfl-data-pipeline-<env>-raw/
-├── tfl_disruptions/YYYY/MM/DD/
-└── weather/YYYY/MM/DD/
-
+gs://tfl-data-pipeline-raw/tfl_disruptions/YYYY/MM/DD/HH/
+gs://weather-data-pipeline-raw/weather_forecast_data/YYYY/MM/DD/HH/
 ```
-
-
-**Examples:**
-- `gs://tfl-data-pipeline-dev-raw/tfl_disruptions/2026/04/28/...json`
-- `gs://tfl-data-pipeline-dev-raw/weather/2026/04/28/...ndjson`
 
 **Notes:**
 - Files are append-only (immutable)
@@ -87,7 +70,7 @@ A layered ELT architecture aligned to analytics engineering best practice:
 | `landing` | Raw ingested data (minimal transformation) |
 | `staging` | Cleaned, typed, deduplicated |
 | `core` | Business logic + conformed models |
-| `marts` | Aggregations for BI |
+| `mart` | Aggregations for BI *(planned)* |
 
 ---
 
@@ -98,7 +81,7 @@ A layered ELT architecture aligned to analytics engineering best practice:
 - `landing.weather-raw`
 
 **Staging**
-- `staging.stg_tfl__disruptions` — current state, one row per `disruption_key`, upserted via MERGE
+- `staging.stg_tfl__disruptions` — current state, one row per `disruption_key`, upserted via dbt incremental MERGE
 - `staging.stg_tfl__disruptions__history` — one row per `(disruption_key, last_update)`; append-only change log
 - `staging.stg_weather__hourly` — one row per hour, observations preferred over forecasts
 - Reject handling for bad records *(planned)*
@@ -106,7 +89,7 @@ A layered ELT architecture aligned to analytics engineering best practice:
 **Core**
 - `core.core_tfl__disruptions__weather` — disruptions joined to observed weather on created hour
 
-**Marts**
+**Mart**
 - Aggregated metrics for reporting *(planned)*
 
 ---
@@ -138,19 +121,16 @@ A layered ELT architecture aligned to analytics engineering best practice:
 tfl-analytics-pipeline/
 │
 ├── ingestion/        # one script per source, deployed to Cloud Run
-├── sql/
-│ ├── staging/
-│ ├── core/
-│ └── marts/        # planned
+├── dbt/              # all transformations (models, tests, sources)
+├── infra/cloudbuild/ # Cloud Build trigger configs
+├── tests/            # pytest for ingestion
 ├── notebooks/        # exploration / QA only
 └── docs/
 ```
 
-
 **Notes:**
-- SQL is version-controlled (dbt-style structure without dbt)
 - Python handles ingestion only
-- Transformations live in BigQuery SQL
+- Transformations are dbt models, built in BigQuery
 
 ---
 
@@ -168,7 +148,7 @@ tfl-data-pipeline-stg.staging.stg_tfl__disruptions
 tfl-data-pipeline-stg.staging.stg_tfl__disruptions__history
 tfl-data-pipeline-stg.core.core_tfl__disruptions__weather
 
-SQL files follow the table name plus an action suffix: `_bootstrap`, `_merge`, `_insert`.
+dbt model files are named after the table they build. `base_` models are ephemeral shared logic and never become tables.
 
 
 ```
@@ -179,8 +159,7 @@ SQL files follow the table name plus an action suffix: `_bootstrap`, `_merge`, `
 
 ## 9. Deployment & Workflow
 
-- Cloud Run services deployed per environment
-- SQL executed manually or via scheduled jobs (future automation)
+- Ingestion services and the dbt image are deployed by Cloud Build triggers on push to `main` (see the runbook)
 
 **Branching (lightweight):**
 - `main` → stable version

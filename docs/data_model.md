@@ -2,13 +2,17 @@
 
 All tables live in `tfl-data-pipeline-<env>` except `landing`, which lives only in prod (`tfl-data-pipeline`). See [scaffold.md](scaffold.md) §2.
 
+Every model is built by dbt (`dbt/models/`). Column descriptions and tests live in [`dbt/models/schema.yml`](../dbt/models/schema.yml); run `cd dbt && dbt docs generate && dbt docs serve` to browse them with lineage. This page covers what the YAML doesn't: how the tables fit together and why.
+
 ## Lineage
 
 ```
-landing.tfl-disruptions-raw ──┬──> staging.stg_tfl__disruptions ──────────┐
-                              └──> staging.stg_tfl__disruptions__history   ├──> core.core_tfl__disruptions__weather
-landing.weather-raw ───────────────> staging.stg_weather__hourly ──────────┘
+landing.tfl-disruptions-raw ──> base_tfl__disruptions ──┬──> staging.stg_tfl__disruptions ──────────┐
+                                (ephemeral)             └──> staging.stg_tfl__disruptions__history   ├──> core.core_tfl__disruptions__weather
+landing.weather-raw ──────────────────────────────────────> staging.stg_weather__hourly ──────────┘
 ```
+
+`base_tfl__disruptions` is compiled into both disruptions models as a CTE; it is never a table. It exists so both build `disruption_key` from the same code.
 
 ## Keys
 
@@ -16,51 +20,27 @@ landing.weather-raw ───────────────> staging.stg_w
 
 The TfL disruption endpoint has no stable id. `created` + `type` + `description` is the best available natural key. Known limitation: if TfL edits a description in place, the hash changes and the disruption appears as a new row; the old row is never updated or closed.
 
-## `staging.stg_tfl__disruptions`
+## Tables
 
-Current state. One row per `disruption_key`, upserted by `stg_tfl__disruptions_merge.sql`. Partition: `DATE(created)`.
-
-| Column | Type | Source | Notes |
+| Table | Grain | Materialisation | Partition / cluster |
 |---|---|---|---|
-| `disruption_key` | STRING | derived | PK, see Keys |
-| `created` | TIMESTAMP | `created` | Event time; rows with uncastable `created` are dropped |
-| `last_update` | TIMESTAMP | `lastUpdate` | Nullable; drives MERGE update condition |
-| `description` | STRING | `description` | Lower-cased, trimmed |
-| `category` | STRING | `category` | Lower-cased, trimmed (e.g. `realtime`, `plannedwork`) |
-| `type` | STRING | `type` | Lower-cased, trimmed (e.g. `lineinfo`, `routeinfo`) |
-| `closure_text` | STRING | `closureText` | Nullable |
-| `affectedRoutes` | ARRAY<STRING> | `affectedRoutes` | Passed through as-is |
-| `affectedStops` | ARRAY<STRING> | `affectedStops` | Passed through as-is |
-| `meta_type` | STRING | `$type` | TfL API type URI |
-| `fetched_at` | TIMESTAMP | ingestion | When the API was called |
-| `stg_loaded_at` | TIMESTAMP | derived | When this row was last written |
+| `staging.stg_tfl__disruptions` | one row per `disruption_key` (latest version) | incremental MERGE on `disruption_key` | `DATE(created)` |
+| `staging.stg_tfl__disruptions__history` | one row per `(disruption_key, last_update)` | incremental, insert-only | `DATE(fetched_at)` / `disruption_key` |
+| `staging.stg_weather__hourly` | one row per hour at London (51.5072, -0.1276) | incremental MERGE on `weather_hour` | `DATE(weather_hour)` |
+| `core.core_tfl__disruptions__weather` | one row per disruption | table, rebuilt every run | `DATE(created)` |
 
-## `staging.stg_tfl__disruptions__history`
+Incremental models re-read the last `lookback_days` (default 7) of landing by `fetched_at` on each run; see the runbook's Backfill section to widen it.
 
-Change log. One row per `(disruption_key, last_update)`, appended by `stg_tfl__disruptions__history_insert.sql`. A row is added only when that pair has not been seen before, so repeat fetches of an unchanged disruption do not add rows. Partition: `DATE(fetched_at)`; cluster: `disruption_key`.
+### Disruptions: current state vs history
 
-Same columns as `stg_tfl__disruptions`, with `history_loaded_at` in place of `stg_loaded_at`. `fetched_at` is the first fetch that saw this version.
+`stg_tfl__disruptions` keeps the latest version of each disruption (highest `last_update`, then latest fetch). Every matched row in the lookback window is rewritten on each run, so `stg_loaded_at` means "last run that saw it", not "last changed".
 
-## `staging.stg_weather__hourly`
+`stg_tfl__disruptions__history` adds a row only when a `(disruption_key, last_update)` pair hasn't been seen before, so repeat fetches of an unchanged disruption add nothing. `fetched_at` is the first fetch that saw that version. A NULL `last_update` counts as one version (the anti-join uses `IS NOT DISTINCT FROM`).
 
-One row per hour at London (51.5072, -0.1276). Rebuilt in full by `stg_weather__hourly_bootstrap.sql`. Partition: `DATE(weather_hour)`.
+### Weather: observations vs forecasts
 
-Open-Meteo returns `past_days=1` + `forecast_days=1` in each hourly fetch, so every hour is captured many times. Dedupe keeps one row per hour, preferring an observation (`is_forecast = false`) over any forecast, then the latest fetch.
+Open-Meteo returns `past_days=1` + `forecast_days=1` in each hourly fetch, so every hour is captured many times. `is_forecast` is `weather_hour > fetched_at`. Dedupe keeps one row per hour, preferring an observation over any forecast, then the latest fetch. Backfilled archive rows have no `fetched_at` and are treated as observations.
 
-| Column | Type | Notes |
-|---|---|---|
-| `weather_hour` | TIMESTAMP | PK; UTC |
-| `is_forecast` | BOOL | `weather_hour > fetched_at` |
-| `temperature_2m` | FLOAT64 | °C |
-| `precipitation` | FLOAT64 | mm |
-| `wind_speed_10m` | FLOAT64 | km/h |
-| `relative_humidity_2m` | FLOAT64 | % |
-| `latitude`, `longitude` | FLOAT64 | |
-| `fetched_at` | TIMESTAMP | Fetch that supplied this row |
-| `stg_loaded_at` | TIMESTAMP | |
+### Core join
 
-## `core.core_tfl__disruptions__weather`
-
-One row per disruption, left-joined to observed weather for the hour the disruption was created (`TIMESTAMP_TRUNC(created, HOUR) = weather_hour AND NOT is_forecast`). Rebuilt in full by `core_tfl__disruptions__weather.sql`.
-
-Columns: `disruption_key`, `created`, `last_update`, `description`, `type`, `category`, `affectedStops`, `weather_hour`, `temperature_2m`, `precipitation`, `wind_speed_10m`. Weather columns are NULL when no observation exists for that hour yet.
+Disruptions are left-joined to observed weather on `TIMESTAMP_TRUNC(created, HOUR) = weather_hour AND NOT is_forecast`. Weather columns are NULL when no observation exists for that hour yet; the next rebuild fills them in.
