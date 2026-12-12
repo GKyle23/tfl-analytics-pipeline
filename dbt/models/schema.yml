@@ -80,7 +80,7 @@ models:
           - unique
           - not_null
       - name: is_forecast
-        description: "weather_hour > fetched_at. FALSE for backfilled archive rows with no fetched_at."
+        description: "weather_hour > fetched_at."
         data_tests:
           - not_null
       - name: temperature_2m
@@ -92,7 +92,9 @@ models:
       - name: relative_humidity_2m
         description: "%"
       - name: fetched_at
-        description: "Fetch that supplied this row."
+        description: "Fetch that supplied this row. For files written before ingestion recorded it (to 24 Feb 2026), the fetch hour from the GCS path."
+        data_tests:
+          - not_null
       - name: stg_loaded_at
         description: "Last dbt run that wrote this row."
 

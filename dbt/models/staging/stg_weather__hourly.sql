@@ -22,15 +22,33 @@ Dedupe keeps one row per hour: an observation always beats a forecast, then the
 latest fetch wins. The same rule holds across runs: an hour's observation is
 fetched after the hour ends, and forecasts of it are fetched before, so a later
 batch can never hold only a forecast for an hour already stored as observed.
+
+Files written before ingestion added fetched_at (16 Dec 2025 to 24 Feb 2026)
+are ordinary hourly fetches, forecasts included, not archive data. Their fetch
+time is recovered from the file path (.../YYYY/MM/DD/HH/), which matches
+TIMESTAMP_TRUNC(fetched_at, HOUR) for every row that does have fetched_at.
 */
 
-WITH cleaned AS (
+WITH source AS (
+
+    SELECT
+        *,
+        COALESCE(
+            fetched_at,
+            PARSE_TIMESTAMP(
+                '%Y/%m/%d/%H',
+                REGEXP_EXTRACT(_FILE_NAME, r'/(\d{4}/\d{2}/\d{2}/\d{2})/')
+            )
+        ) AS fetched_at_filled
+    FROM {{ source('landing', 'weather_raw') }}
+
+),
+
+cleaned AS (
 
     SELECT
         time                                        AS weather_hour,
-        -- backfilled history has no fetched_at (and no overlap with fetched
-        -- rows); it is archive data, so treat it as observed, not NULL
-        COALESCE(time > fetched_at, FALSE)          AS is_forecast,
+        time > fetched_at_filled                    AS is_forecast,
         temperature_2m,
         precipitation,
         wind_speed_10m,
@@ -38,15 +56,15 @@ WITH cleaned AS (
         CAST(relative_humidity_2m AS FLOAT64)       AS relative_humidity_2m,
         latitude,
         longitude,
-        fetched_at,
+        fetched_at_filled                           AS fetched_at,
         CURRENT_TIMESTAMP()                         AS stg_loaded_at
 
-    FROM {{ source('landing', 'weather_raw') }}
+    FROM source
 
     WHERE time IS NOT NULL
 
     {% if is_incremental() %}
-      AND fetched_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {{ var('lookback_days') }} DAY)
+      AND fetched_at_filled >=TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {{ var('lookback_days') }} DAY)
     {% endif %}
 
 )
