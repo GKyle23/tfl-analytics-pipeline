@@ -3,7 +3,7 @@
 # commit SHA, and points the dbt-build Cloud Run job at it. The next scheduled
 # run (:12 / :42) uses the new models.
 #
-# Not created yet: needs the one-time setup in docs/runbook.md ("Deploy dbt").
+# One-time setup (repo connection, dbt-deployer service account): docs/runbook.md ("Deploy dbt").
 # Apply changes with:
 #   gcloud builds triggers import --project tfl-data-pipeline-stg --region us-central1 --source infra/cloudbuild/dbt-trigger.yaml
 name: dbt-build-deploy

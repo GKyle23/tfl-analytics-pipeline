@@ -108,7 +108,7 @@ The datasets in `tfl-data-pipeline-stg` are `staging`, `core`, `mart` and `dbt_d
 
 ### Build and deploy
 
-The Cloud Build trigger `dbt-build-deploy` (`infra/cloudbuild/dbt-trigger.yaml`) is meant to do this on every push to `main` that touches `dbt/**`: build the image, tag it with the short commit SHA, and run `gcloud run jobs update`. The next scheduled run then uses the new models. **Until the trigger is set up (below), deploy by hand:**
+The Cloud Build trigger `dbt-build-deploy` (`infra/cloudbuild/dbt-trigger.yaml`) does this on every push to `main` that touches `dbt/**`: build the image, tag it with the short commit SHA, and run `gcloud run jobs update`. The next scheduled run then uses the new models. Check a deploy with `gcloud builds list --project $PROJECT --region $REGION --limit 3`. To deploy by hand (e.g. a branch, or if the trigger is broken):
 
 ```bash
 TAG=$(git rev-parse --short HEAD)
@@ -126,9 +126,9 @@ gcloud run jobs update dbt-build --project $PROJECT --region $REGION --image $IM
 
 Tag by commit so you can roll back with `jobs update --image $IMAGE:<older-tag>`. A later push to `dbt/` deploys over a rollback.
 
-#### Set up the deploy trigger (one-time, not yet done)
+#### Set up the deploy trigger (one-time, done Dec 2026)
 
-The repo isn't connected to Cloud Build in `tfl-data-pipeline-stg` yet; the ingestion triggers use the connection in the prod project. Connect it in the console first: Cloud Build → Triggers (region `us-central1`) → Connect repository → GitHub (Cloud Build GitHub App) → `GKyle23/tfl-analytics-pipeline`. Don't create a trigger in that wizard. Then:
+The repo is connected to Cloud Build in `tfl-data-pipeline-stg` separately from the prod connection the ingestion triggers use. To redo it, connect the repo in the console first: Cloud Build → Triggers (region `us-central1`) → Connect repository → GitHub (Cloud Build GitHub App) → `GKyle23/tfl-analytics-pipeline`. Don't create a trigger in that wizard. Then:
 
 ```bash
 DEPLOYER=dbt-deployer@${PROJECT}.iam.gserviceaccount.com
@@ -260,7 +260,7 @@ SELECT MAX(fetched_at) FROM `tfl-data-pipeline.landing.tfl-disruptions-raw`;
 - No landing external-table DDL in the repo yet.
 - `core_tfl__disruptions__weather` is a full rebuild; make it incremental when volume warrants.
 - No reject table; uncastable rows are silently dropped at staging.
-- The dbt deploy trigger is written but not created yet (see "Set up the deploy trigger"); until it is, model changes don't reach the scheduled job until someone rebuilds the image. There is no CI running `dbt build` on pull requests. A failed run only shows as a failed execution; nothing alerts on it.
+- There is no CI running `dbt build` on pull requests: a broken model is only caught by the first scheduled run after merge (the deploy trigger builds the image but doesn't run dbt). A failed run only shows as a failed execution; nothing alerts on it.
 - `TFL_APP_KEY` is a plain-text environment variable on the TfL service. Move it to Secret Manager (`--set-secrets`) and rotate the key.
 - A stalled feed now fails the dbt job (source freshness, error after 6 hours), but nothing alerts on failed executions yet: add an alert on `dbt-build` failures so it is noticed in hours, not days.
 - The `*_legacy` tables (old duplicate-key data), the unused `*_dbt` tables, `stg_tfl__disruptions_merge` and `snap_tfl__disruptions` still exist until the cleanup noted under "Cutover from the legacy queries".
