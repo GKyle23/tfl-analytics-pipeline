@@ -39,7 +39,7 @@ Incremental models re-read the last `lookback_days` (default 7) of landing by `f
 
 ### Weather: observations vs forecasts
 
-Open-Meteo returns `past_days=1` + `forecast_days=1` in each hourly fetch, so every hour is captured many times. `is_forecast` is `weather_hour > fetched_at`. Dedupe keeps one row per hour, preferring an observation over any forecast, then the latest fetch. Backfilled archive rows have no `fetched_at` and are treated as observations.
+Open-Meteo returns `past_days=1` + `forecast_days=1` in each hourly fetch, so every hour is captured many times. `is_forecast` is `weather_hour > fetched_at`. Dedupe keeps one row per hour, preferring an observation over any forecast, then the latest fetch. Files written before ingestion recorded `fetched_at` (16 Dec 2025 to 24 Feb 2026) take their fetch time from the GCS path hour (`.../YYYY/MM/DD/HH/`); for every row that does have `fetched_at`, the path hour equals `TIMESTAMP_TRUNC(fetched_at, HOUR)`.
 
 ### Core join
 
