@@ -1,0 +1,43 @@
+# Cloud Build trigger for the dbt image (project tfl-data-pipeline-stg, region us-central1).
+# On a push to main that touches dbt/**, builds the image, tags it with the short
+# commit SHA, and points the dbt-build Cloud Run job at it. The next scheduled
+# run (:12 / :42) uses the new models.
+#
+# Not created yet: needs the one-time setup in docs/runbook.md ("Deploy dbt").
+# Apply changes with:
+#   gcloud builds triggers import --project tfl-data-pipeline-stg --region us-central1 --source infra/cloudbuild/dbt-trigger.yaml
+name: dbt-build-deploy
+description: Build the dbt image and update the dbt-build Cloud Run job on push to "^main$"
+github:
+  owner: GKyle23
+  name: tfl-analytics-pipeline
+  push:
+    branch: ^main$
+includedFiles:
+- dbt/**
+serviceAccount: projects/tfl-data-pipeline-stg/serviceAccounts/dbt-deployer@tfl-data-pipeline-stg.iam.gserviceaccount.com
+substitutions:
+  _REGION: us-central1
+  _IMAGE: us-central1-docker.pkg.dev/tfl-data-pipeline-stg/dbt/dbt-build
+  _JOB: dbt-build
+build:
+  options:
+    logging: CLOUD_LOGGING_ONLY
+  steps:
+  - id: Build
+    name: gcr.io/cloud-builders/docker
+    args: [build, --tag, $_IMAGE:$SHORT_SHA, dbt]
+  - id: Push
+    name: gcr.io/cloud-builders/docker
+    args: [push, $_IMAGE:$SHORT_SHA]
+  - id: Deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+    - run
+    - jobs
+    - update
+    - $_JOB
+    - --image=$_IMAGE:$SHORT_SHA
+    - --region=$_REGION
+    - --project=$PROJECT_ID

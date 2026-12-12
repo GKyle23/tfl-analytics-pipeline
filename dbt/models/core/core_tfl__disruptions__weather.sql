@@ -1,7 +1,6 @@
 {{
     config(
         materialized='table',
-        schema='core',
         partition_by={
             'field': 'created',
             'data_type': 'timestamp',
@@ -27,7 +26,7 @@ WITH disruptions AS (
         affectedStops,
         created,
         TIMESTAMP_TRUNC(created, HOUR) AS created_hour
-    FROM {{ ref('stg_tfl__disruptions_merge') }}
+    FROM {{ ref('stg_tfl__disruptions') }}
 
 ),
 
@@ -37,8 +36,7 @@ weather AS (
         weather_hour,
         temperature_2m,
         precipitation,
-        wind_speed_10m,
-        relative_humidity_2m
+        wind_speed_10m
     FROM {{ ref('stg_weather__hourly') }}
     WHERE NOT is_forecast
 

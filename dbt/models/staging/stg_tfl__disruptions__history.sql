@@ -25,37 +25,12 @@ can be NULL, and the MERGE's own `=` on unique_key would never match NULL.
 WITH cleaned AS (
 
     SELECT
-        TO_HEX(
-            SHA256(
-                CONCAT(
-                    CAST(SAFE_CAST(created AS TIMESTAMP) AS STRING),
-                    '|',
-                    LOWER(TRIM(description)),
-                    '|',
-                    LOWER(TRIM(type))
-                )
-            )
-        ) AS disruption_key,
-
-        SAFE_CAST(created AS TIMESTAMP)     AS created,
-        SAFE_CAST(lastUpdate AS TIMESTAMP)  AS last_update,
-        LOWER(TRIM(description))            AS description,
-        LOWER(TRIM(category))               AS category,
-        LOWER(TRIM(type))                   AS type,
-        SAFE_CAST(closureText AS STRING)    AS closure_text,
-        affectedRoutes,
-        affectedStops,
-        meta_type,
-
-        COALESCE(fetched_at, SAFE_CAST(created AS TIMESTAMP)) AS fetched_at,
-        CURRENT_TIMESTAMP()                 AS history_loaded_at
-
-    FROM {{ source('landing', 'tfl_disruptions_raw') }}
-
-    WHERE SAFE_CAST(created AS TIMESTAMP) IS NOT NULL
+        *,
+        CURRENT_TIMESTAMP() AS history_loaded_at
+    FROM {{ ref('base_tfl__disruptions') }}
 
     {% if is_incremental() %}
-      AND fetched_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 7 DAY)
+    WHERE fetched_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {{ var('lookback_days') }} DAY)
     {% endif %}
 
 ),

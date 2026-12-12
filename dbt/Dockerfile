@@ -11,5 +11,5 @@ COPY . .
 # job's service account (Application Default Credentials).
 ENV DBT_PROFILES_DIR=/app
 
-ENTRYPOINT ["dbt"]
-CMD ["build", "--target", "cloud"]
+# dbt build, then dbt source freshness; see run.sh
+ENTRYPOINT ["sh", "/app/run.sh"]

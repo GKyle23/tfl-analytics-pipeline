@@ -1,49 +1,62 @@
 version: 2
 
 models:
-  - name: stg_tfl__disruptions_merge
+  - name: base_tfl__disruptions
+    description: >
+      Ephemeral. Cleans the TfL landing table and builds disruption_key; shared
+      by stg_tfl__disruptions and stg_tfl__disruptions__history.
+
+  - name: stg_tfl__disruptions
     description: >
       Current-state staging table of TfL disruptions, one row per
       disruption_key, upserted incrementally from the landing raw table.
+      Partitioned by DATE(created).
     columns:
       - name: disruption_key
-        description: "SHA256 of created | description | type; the merge unique key."
+        description: "Hex SHA256 of created | lower(trim(description)) | lower(trim(type)); the merge unique key. See docs/data_model.md for its limits."
         data_tests:
           - unique
           - not_null
-
       - name: created
-        description: "When the disruption was created (partition column)."
+        description: "When the disruption was created (event time, partition column). Rows without it are dropped."
         data_tests:
           - not_null
-
       - name: last_update
-        description: "When the disruption was last updated by TfL."
-
+        description: "When TfL last updated the disruption. Nullable."
       - name: description
         description: "Lower-cased, trimmed disruption description."
         data_tests:
           - not_null
-
+      - name: category
+        description: "Lower-cased, trimmed (e.g. realtime, plannedwork)."
       - name: type
-        description: "Lower-cased, trimmed disruption type."
+        description: "Lower-cased, trimmed (e.g. lineinfo, routeinfo)."
         data_tests:
           - not_null
-
+      - name: closure_text
+        description: "TfL closureText. Nullable."
+      - name: affectedRoutes
+        description: "Passed through as-is (ARRAY<STRING>)."
+      - name: affectedStops
+        description: "Passed through as-is (ARRAY<STRING>)."
+      - name: meta_type
+        description: "TfL API type URI ($type)."
       - name: fetched_at
-        description: "When the ingestion script fetched this record."
+        description: "Fetch that supplied this row; falls back to created for ~4,000 early rows that predate the column."
+        data_tests:
+          - not_null
+      - name: stg_loaded_at
+        description: "Last dbt run that wrote this row (rewritten on every run while the disruption is in the lookback window)."
         data_tests:
           - not_null
 
-      - name: stg_loaded_at
-        description: "Timestamp of the dbt run that loaded this row."
-        data_tests:
-          - not_null
-  
   - name: stg_tfl__disruptions__history
     description: >
-      Append-only history, one row per (disruption_key, last_update). Uniqueness
-      of that pair is checked by tests/assert_history_one_row_per_version.sql.
+      Append-only change log, one row per (disruption_key, last_update). Same
+      columns as stg_tfl__disruptions, with history_loaded_at in place of
+      stg_loaded_at. Partitioned by DATE(fetched_at), clustered by
+      disruption_key. Uniqueness of the pair is checked by
+      tests/assert_history_one_row_per_version.sql.
     columns:
       - name: disruption_key
         data_tests:
@@ -52,22 +65,43 @@ models:
         description: "First fetch that showed this version (partition column)."
         data_tests:
           - not_null
+      - name: history_loaded_at
+        description: "dbt run that inserted this version."
 
   - name: stg_weather__hourly
     description: >
-      One row per weather_hour, upserted incrementally. An observation beats a
-      forecast; otherwise the latest fetch wins.
+      One row per hour at London (51.5072, -0.1276), upserted incrementally. An
+      observation beats a forecast; otherwise the latest fetch wins.
+      Partitioned by DATE(weather_hour).
     columns:
       - name: weather_hour
+        description: "Hour, UTC."
         data_tests:
           - unique
           - not_null
       - name: is_forecast
+        description: "weather_hour > fetched_at. FALSE for backfilled archive rows with no fetched_at."
         data_tests:
           - not_null
+      - name: temperature_2m
+        description: "°C"
+      - name: precipitation
+        description: "mm"
+      - name: wind_speed_10m
+        description: "km/h"
+      - name: relative_humidity_2m
+        description: "%"
+      - name: fetched_at
+        description: "Fetch that supplied this row."
+      - name: stg_loaded_at
+        description: "Last dbt run that wrote this row."
 
   - name: core_tfl__disruptions__weather
-    description: "One row per disruption, left-joined to observed weather for its creation hour."
+    description: >
+      One row per disruption, left-joined to observed weather for its creation
+      hour (TIMESTAMP_TRUNC(created, HOUR) = weather_hour AND NOT is_forecast).
+      Weather columns are NULL when no observation exists for that hour yet.
+      Rebuilt in full; partitioned by DATE(created).
     columns:
       - name: disruption_key
         data_tests:

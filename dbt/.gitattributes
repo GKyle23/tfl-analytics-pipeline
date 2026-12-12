@@ -1,0 +1,2 @@
+# run.sh is executed by /bin/sh in a Linux image; CRLF line endings break it.
+*.sh text eol=lf

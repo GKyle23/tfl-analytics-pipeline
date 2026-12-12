@@ -13,7 +13,7 @@ Full trigger names are `rmgpgab-tfl-analytics-pipeline-europe-west1-GKyle23-tfl`
 
 ### How a deploy works
 
-Both triggers fire on a push to `main` that touches `ingestion/**`, `requirements.txt` or `runtime.txt` (`includedFiles`). Changes to `dbt/`, `sql/`, `docs/` or `tests/` do not redeploy ingestion. Each trigger runs the same three build steps:
+Both triggers fire on a push to `main` that touches `ingestion/**`, `requirements.txt` or `runtime.txt` (`includedFiles`). Changes to `dbt/`, `sql/`, `docs/` or `tests/` do not redeploy ingestion (`dbt/` has its own trigger, see "Deploy dbt"). Each trigger runs the same three build steps:
 
 1. `pack build` with `GOOGLE_FUNCTION_SOURCE=ingestion/<script>.py` and `GOOGLE_FUNCTION_TARGET=main` (the buildpack picks which file the service runs).
 2. Push the image to Artifact Registry (`cloud-run-source-deploy`).
@@ -69,9 +69,9 @@ A `200` from the Scheduler job does not prove a feed works: it only means the se
 
 ## Deploy dbt (Cloud Run Job)
 
-dbt runs as a Cloud Run **Job** (not a service: it runs `dbt build` to completion and exits). The `cloud` target in `dbt/profiles.yml` reads `DBT_GCP_PROJECT` and writes each model to its `+schema` (`staging`, `core`) using the job's service account. `dev` (the default) writes everything to `dbt_dev` using your own login. See `dbt/macros/generate_schema_name.sql`.
+dbt runs as a Cloud Run **Job** (not a service: it runs to completion and exits). Each run does `dbt build`, then `dbt source freshness` (see `dbt/run.sh`); the execution fails if either fails, so a landing feed that is more than 6 hours stale fails the job even when the models built. The `cloud` target in `dbt/profiles.yml` reads `DBT_GCP_PROJECT` and writes each model to its `+schema` (`staging`, `core`) using the job's service account. `dev` (the default) writes everything to `dbt_dev` using your own login. See `dbt/macros/generate_schema_name.sql`.
 
-**Status:** the job `dbt-build` exists in `tfl-data-pipeline-stg` (`us-central1`) and runs every 30 minutes (:12 and :42 UTC) via the Scheduler job `dbt-build-30min`. It builds all models, the snapshot and their tests (20 nodes). The job runs an image tagged by commit; see "Build and deploy" before changing models.
+**Status:** the job `dbt-build` exists in `tfl-data-pipeline-stg` (`us-central1`) and runs every 30 minutes (:12 and :42 UTC) via the Scheduler job `dbt-build-30min`. It builds all models and their tests (19 nodes) and checks freshness of the 2 landing sources. The job runs an image tagged by commit; see "Build and deploy".
 
 ```bash
 PROJECT=tfl-data-pipeline-stg        # project dbt writes to
@@ -104,9 +104,11 @@ GRANT `roles/bigquery.dataViewer` ON SCHEMA `tfl-data-pipeline.landing`
   TO "serviceAccount:dbt-runner@tfl-data-pipeline-stg.iam.gserviceaccount.com";
 ```
 
-The datasets in `tfl-data-pipeline-stg` are `staging`, `core`, `mart` (singular, unlike the README's `marts`) and `dbt_dev`. If you add weather sources to dbt, also grant `storage.objectViewer` on `gs://weather-data-pipeline-raw`.
+The datasets in `tfl-data-pipeline-stg` are `staging`, `core`, `mart` and `dbt_dev`. The weather model also needs `storage.objectViewer` on `gs://weather-data-pipeline-raw`, granted the same way as the TfL bucket.
 
 ### Build and deploy
+
+The Cloud Build trigger `dbt-build-deploy` (`infra/cloudbuild/dbt-trigger.yaml`) is meant to do this on every push to `main` that touches `dbt/**`: build the image, tag it with the short commit SHA, and run `gcloud run jobs update`. The next scheduled run then uses the new models. **Until the trigger is set up (below), deploy by hand:**
 
 ```bash
 TAG=$(git rev-parse --short HEAD)
@@ -122,7 +124,26 @@ gcloud run jobs create dbt-build --project $PROJECT --region $REGION \
 gcloud run jobs update dbt-build --project $PROJECT --region $REGION --image $IMAGE:$TAG
 ```
 
-Tag by commit so you can roll back with `jobs update --image $IMAGE:<older-tag>`. Nothing rebuilds this image automatically yet (see Known gaps).
+Tag by commit so you can roll back with `jobs update --image $IMAGE:<older-tag>`. A later push to `dbt/` deploys over a rollback.
+
+#### Set up the deploy trigger (one-time, not yet done)
+
+The repo isn't connected to Cloud Build in `tfl-data-pipeline-stg` yet; the ingestion triggers use the connection in the prod project. Connect it in the console first: Cloud Build → Triggers (region `us-central1`) → Connect repository → GitHub (Cloud Build GitHub App) → `GKyle23/tfl-analytics-pipeline`. Don't create a trigger in that wizard. Then:
+
+```bash
+DEPLOYER=dbt-deployer@${PROJECT}.iam.gserviceaccount.com
+gcloud iam service-accounts create dbt-deployer --project $PROJECT
+for ROLE in roles/logging.logWriter roles/artifactregistry.writer roles/run.developer; do
+  gcloud projects add-iam-policy-binding $PROJECT --member serviceAccount:$DEPLOYER --role $ROLE
+done
+# jobs update re-deploys the job as dbt-runner, so the deployer must be able to act as it
+gcloud iam service-accounts add-iam-policy-binding $SA --project $PROJECT \
+  --member serviceAccount:$DEPLOYER --role roles/iam.serviceAccountUser
+
+gcloud builds triggers import --project $PROJECT --region $REGION --source infra/cloudbuild/dbt-trigger.yaml
+```
+
+Test it without a push: `gcloud builds triggers run dbt-build-deploy --project $PROJECT --region $REGION --branch main`, then check the job's image (`gcloud run jobs describe dbt-build --project $PROJECT --region $REGION --format="value(spec.template.spec.template.spec.containers[0].image)"`).
 
 ### Run
 
@@ -130,7 +151,7 @@ Tag by commit so you can roll back with `jobs update --image $IMAGE:<older-tag>`
 gcloud run jobs execute dbt-build --project $PROJECT --region $REGION --wait
 ```
 
-Logs are in Cloud Logging under the job. A failing test fails the job, which shows as a failed execution. To run the same project locally: `cd dbt && dbt build` (uses `dev` and `dbt_dev`).
+Logs are in Cloud Logging under the job. A failing test or a stale source fails the job, which shows as a failed execution. To run the same project locally: `cd dbt && dbt build` (uses `dev` and `dbt_dev`), and `dbt source freshness`.
 
 ### Schedule
 
@@ -149,7 +170,7 @@ gcloud run jobs add-iam-policy-binding dbt-build --project $PROJECT --region $RE
 
 ### Cutover from the legacy queries (done)
 
-dbt now owns `staging.stg_tfl__disruptions`, `staging.stg_tfl__disruptions__history`, `staging.stg_weather__hourly` and `core.core_tfl__disruptions__weather`. (The disruptions model is named `stg_tfl__disruptions_merge` but aliased to `stg_tfl__disruptions`.) The four legacy BigQuery scheduled queries are **disabled, not deleted**, and the old tables were renamed with a `_legacy` suffix in the same datasets, so cutover can be reversed:
+dbt now owns `staging.stg_tfl__disruptions`, `staging.stg_tfl__disruptions__history`, `staging.stg_weather__hourly` and `core.core_tfl__disruptions__weather`. The four legacy BigQuery scheduled queries are **disabled, not deleted**, and the old tables were renamed with a `_legacy` suffix in the same datasets, so cutover can be reversed:
 
 1. Re-enable the scheduled queries (Scheduled queries → Enable, or `disabled=false` on the transfer config).
 2. Rename each `*_legacy` table back to its original name (`ALTER TABLE ... RENAME TO ...`), after dropping or renaming the dbt table that took the name.
@@ -157,7 +178,7 @@ dbt now owns `staging.stg_tfl__disruptions`, `staging.stg_tfl__disruptions__hist
 
 Differences to know about: the legacy tables had duplicate keys from their bootstrap load; the dbt tables have one row per key, enforced by `unique` tests. The dbt disruptions model coalesces `fetched_at` to `created` for about 4,000 historical landing rows that predate the column; the legacy SQL did not.
 
-Cleanup still to do once things have been quiet for a while: drop the `*_legacy` tables, the old `*_dbt` tables and `stg_tfl__disruptions_merge`, and delete `sql/`.
+Cleanup still to do once things have been quiet for a while: drop the `*_legacy` tables, the old `*_dbt` tables, `staging.stg_tfl__disruptions_merge` (the model's table before it was aliased) and `staging.snap_tfl__disruptions` (a dbt snapshot that duplicated the history model and has been removed), delete the four scheduled queries, and delete `sql/`.
 
 ### `bq` CLI on Windows (Git Bash)
 
@@ -165,7 +186,16 @@ If `bq` fails with `python3.14: command not found`, set `CLOUDSDK_PYTHON` to the
 
 ## Scheduled queries (legacy, disabled)
 
-These were replaced by the dbt job (see "Cutover from the legacy queries") and are kept only as a way back. They are BigQuery scheduled queries (Data Transfer Service) in `tfl-data-pipeline-stg`, region `us-central1`. To inspect runs:
+These were replaced by the dbt job (see "Cutover from the legacy queries") and are kept only as a way back. They are BigQuery scheduled queries (Data Transfer Service) in `tfl-data-pipeline-stg`, region `us-central1`:
+
+| Order | Scheduled query | SQL file | Cadence | Writes |
+|---|---|---|---|---|
+| 1 | Disruptions history insert | `stg_tfl__disruptions__history_insert.sql` | every 30 min (:05, :35) | `staging.stg_tfl__disruptions__history` |
+| 2 | Disruptions merge | `stg_tfl__disruptions_merge.sql` | every 30 min (:12, :42) | `staging.stg_tfl__disruptions` |
+| 3 | Weather hourly rebuild | `stg_weather__hourly_bootstrap.sql` | hourly (:29) | `staging.stg_weather__hourly` |
+| 4 | Core join rebuild | `core_tfl__disruptions__weather.sql` | hourly (:30) | `core.core_tfl__disruptions__weather` |
+
+To inspect runs:
 
 ```sql
 SELECT creation_time, statement_type, destination_table.table_id, state, error_result.message
@@ -202,9 +232,11 @@ The MERGE and history INSERT are idempotent: re-running them does not duplicate 
 
 Raw files in GCS are immutable, so any window can be replayed.
 
-1. Load the GCS files for the window into the landing table (or widen the external table's path filter).
-2. Edit the `fetched_at >= TIMESTAMP_SUB(..., INTERVAL 7 DAY)` filter in the MERGE and history INSERT to cover the window, run them, then revert.
-3. Re-run the weather and core rebuilds; they always read the full landing table.
+1. Make sure the files for the window are visible in the landing external table (or widen its path filter).
+2. Re-read a wider window of landing with a one-off job run: `gcloud run jobs execute dbt-build --project $PROJECT --region $REGION --args="--vars={lookback_days: 30}"` (the args go to `dbt build`; see `dbt/run.sh`). The incremental models only insert or update rows in that window; nothing else changes.
+3. To rebuild a table from all of landing instead: `dbt build --select <model> --full-refresh`. Don't do this to `stg_tfl__disruptions__history` unless you mean to: it would lose any version whose landing rows are no longer in GCS.
+
+`core_tfl__disruptions__weather` is a full rebuild on every run, so it picks up a backfill automatically.
 
 ## Checks
 
@@ -226,9 +258,9 @@ SELECT MAX(fetched_at) FROM `tfl-data-pipeline.landing.tfl-disruptions-raw`;
 ## Known gaps
 
 - No landing external-table DDL in the repo yet.
-- Weather and core are full rebuilds; convert to MERGE when volume warrants.
+- `core_tfl__disruptions__weather` is a full rebuild; make it incremental when volume warrants.
 - No reject table; uncastable rows are silently dropped at staging.
-- The dbt image is built by hand (`gcloud builds submit`); there is no CI running `dbt build` on pull requests and nothing redeploys the job on merge, so model changes don't reach the scheduled job until someone rebuilds the image. A failed run only shows as a failed execution; nothing alerts on it.
+- The dbt deploy trigger is written but not created yet (see "Set up the deploy trigger"); until it is, model changes don't reach the scheduled job until someone rebuilds the image. There is no CI running `dbt build` on pull requests. A failed run only shows as a failed execution; nothing alerts on it.
 - `TFL_APP_KEY` is a plain-text environment variable on the TfL service. Move it to Secret Manager (`--set-secrets`) and rotate the key.
-- The ingestion triggers can't tell you a feed has gone quiet: add an alert on landing freshness (`MAX(fetched_at)`) so a stalled feed is noticed in hours, not days.
-- The `*_legacy` tables (old duplicate-key data) and the unused `*_dbt` tables still exist until the cleanup noted under "Cutover from the legacy queries".
+- A stalled feed now fails the dbt job (source freshness, error after 6 hours), but nothing alerts on failed executions yet: add an alert on `dbt-build` failures so it is noticed in hours, not days.
+- The `*_legacy` tables (old duplicate-key data), the unused `*_dbt` tables, `stg_tfl__disruptions_merge` and `snap_tfl__disruptions` still exist until the cleanup noted under "Cutover from the legacy queries".

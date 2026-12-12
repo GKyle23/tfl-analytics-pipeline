@@ -63,10 +63,10 @@ Analytics & Reporting
 
 ### Data Processing
 
-- Bootstrap scripts for table creation
-- Incremental MERGE processing
-- Historical disruption tracking
-- Data validation and type casting
+- dbt models, run as a Cloud Run Job every 30 minutes
+- Incremental MERGE processing with a configurable lookback
+- Historical disruption tracking (append-only change log)
+- Data tests and source freshness checks on every run
 - Idempotent loading patterns
 
 ### Analytics Engineering Practices
@@ -82,33 +82,36 @@ Analytics & Reporting
 ## Repository Structure
 
 ```
+dbt/                    # transformations (staging, core); deployed as the dbt-build Cloud Run Job
+├── models/
+│   ├── staging/        # base_tfl__disruptions, stg_tfl__disruptions(__history), stg_weather__hourly
+│   ├── core/           # core_tfl__disruptions__weather
+│   ├── schema.yml      # column docs + tests
+│   └── sources.yml     # landing tables + freshness
+├── tests/              # singular tests
+├── run.sh              # job entry point: dbt build, then source freshness
+└── Dockerfile
+
 docs/
-├── data_model.md       # column dictionary for staging + core tables
+├── data_model.md       # lineage, keys, grain of each table
 ├── runbook.md          # deploy, run, backfill
 └── scaffold.md         # environments, naming, conventions
 
+infra/cloudbuild/       # Cloud Build trigger configs (ingestion services, dbt image)
+
 ingestion/
-├── open-meteo-get-weather.py
-└── tfl-api-get-disruptions.py
+├── http_client.py      # shared HTTP session with retries
+├── tfl_disruptions.py  # TfL ingestion service
+└── weather.py          # Open-Meteo ingestion service
 
 notebooks/
 └── tfl-api-explore.py  # API exploration only; not deployed
 
-sql/
-├── staging/
-│   ├── tfl/
-│   │   ├── stg_tfl__disruptions_bootstrap.sql
-│   │   ├── stg_tfl__disruptions_merge.sql
-│   │   ├── stg_tfl__disruptions__history_bootstrap.sql
-│   │   └── stg_tfl__disruptions__history_insert.sql
-│   └── weather/
-│       └── stg_weather__hourly_bootstrap.sql
-└── core/
-    └── core_tfl__disruptions__weather.sql
+sql/                    # legacy scheduled-query SQL, kept for rollback only; to be deleted
+tests/                  # pytest for ingestion
 
-README.md
-requirements.txt        # runtime (Cloud Run)
-requirements-dev.txt    # notebooks / exploration
+requirements.txt        # runtime (Cloud Run ingestion)
+requirements-dev.txt    # tests / notebooks
 runtime.txt
 ```
 
@@ -118,20 +121,13 @@ runtime.txt
 
 Three GCP projects: `tfl-data-pipeline-dev`, `tfl-data-pipeline-stg`, and `tfl-data-pipeline` (prod).
 
-Ingestion runs once, in prod. Dev and staging build their own `staging` / `core` / `marts` datasets by reading prod's `landing` dataset cross-project. This keeps one copy of raw API captures and one set of Cloud Run / Scheduler jobs; the trade-off is that ingestion changes can't be rehearsed in a lower environment before they reach prod.
+Ingestion runs once, in prod. Dev and staging build their own `staging` / `core` / `mart` datasets by reading prod's `landing` dataset cross-project. This keeps one copy of raw API captures and one set of Cloud Run / Scheduler jobs; the trade-off is that ingestion changes can't be rehearsed in a lower environment before they reach prod.
 
 ### Orchestration
 
-Ingestion is triggered by Cloud Scheduler → Cloud Run (prod). Transformations run as a dbt build on a Cloud Run Job (`dbt-build`, every 30 min at :12 and :42), triggered by Cloud Scheduler; see `dbt/` and `docs/runbook.md`. The BigQuery scheduled queries below are the previous implementation: disabled, kept only as a rollback path, and scheduled for removal along with `sql/`:
+Ingestion is triggered by Cloud Scheduler → Cloud Run (prod). Transformations run as a dbt build on a Cloud Run Job (`dbt-build`, every 30 min at :12 and :42), triggered by Cloud Scheduler; see `dbt/` and `docs/runbook.md`. Landing tables are external tables over the GCS archive, so there is no load step: new files are visible to the next dbt run.
 
-| Order | Scheduled query | SQL file | Cadence | Writes |
-|---|---|---|---|---|
-| 1 | Disruptions history insert | `stg_tfl__disruptions__history_insert.sql` | every 30 min (:05, :35) | `staging.stg_tfl__disruptions__history` |
-| 2 | Disruptions merge | `stg_tfl__disruptions_merge.sql` | every 30 min (:12, :42) | `staging.stg_tfl__disruptions` |
-| 3 | Weather hourly rebuild | `stg_weather__hourly_bootstrap.sql` | hourly (:29) | `staging.stg_weather__hourly` |
-| 4 | Core join rebuild | `core_tfl__disruptions__weather.sql` | hourly (:30) | `core.core_tfl__disruptions__weather` |
-
-Landing tables are external tables over the GCS archive, so there is no load step; new files are visible to the next scheduled run. Queries are independent (no DAG); the minute offsets are what keep core downstream of staging. The dbt models in `dbt/models/` are the source of truth; `sql/` is legacy.
+The BigQuery scheduled queries that ran the transformations before dbt are disabled and kept only as a rollback path (`sql/`, see the runbook).
 
 - `main` → stable; feature branches → development
 
