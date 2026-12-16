@@ -53,12 +53,18 @@ def flatten_to_ndjson(data):
     return "\n".join(json.dumps(r) for r in rows)
 
 
+def blob_name_for(now):
+    # One file per fetch, so a manual run never overwrites the scheduled
+    # fetch for the same hour. The hour folder stays: dbt reads the fetch
+    # hour from it for early files that predate fetched_at.
+    return f"weather_forecast_data/{now:%Y/%m/%d/%H}/weather_data_{now:%M%S}.ndjson"
+
+
 def upload_to_gcs(ndjson_string):
     client = storage.Client()
     bucket = client.bucket(BUCKET_NAME)
 
-    timestamp = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y/%m/%d/%H")
-    blob_name = f"weather_forecast_data/{timestamp}/weather_data.ndjson"
+    blob_name = blob_name_for(dt.datetime.now(tz=dt.timezone.utc))
 
     logging.info("Uploading to gs://%s/%s", BUCKET_NAME, blob_name)
 

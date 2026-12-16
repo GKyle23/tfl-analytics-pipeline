@@ -130,3 +130,15 @@ def test_clean_data_skips_unserialisable_record_keeps_rest(real_records):
 
 
 
+
+
+def test_two_fetches_in_the_same_hour_get_different_files():
+    # The service runs at :00 and :30; a shared name made the second
+    # fetch overwrite the first.
+    import datetime as dt
+    first = tfl_disruptions.blob_name_for(dt.datetime(2026, 12, 16, 9, 0, 38, tzinfo=dt.timezone.utc))
+    second = tfl_disruptions.blob_name_for(dt.datetime(2026, 12, 16, 9, 30, 41, tzinfo=dt.timezone.utc))
+    assert first != second
+    assert first == "tfl_disruptions/2026/12/16/09/tfl_disruptions_0038.ndjson"
+    # Stays under the prefix the landing table reads (tfl_disruptions*).
+    assert second.startswith("tfl_disruptions/2026/12/16/09/")
