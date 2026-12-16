@@ -9,6 +9,8 @@ Ingestion runs in **prod only** (`tfl-data-pipeline`); lower environments read p
 | TfL disruptions | `ingestion/tfl_disruptions.py` | `tfl-analytics-pipeline` | `…-GKyle23-tfl` | `tfl-fetch-schedule` | every 30 min | `gs://tfl-data-pipeline-raw/tfl_disruptions/YYYY/MM/DD/HH/` |
 | Weather | `ingestion/weather.py` | `weather-ingest` | `…-GKyle23-weather` | `weather-fetch-schedule` | hourly at :05 | `gs://weather-data-pipeline-raw/weather_forecast_data/YYYY/MM/DD/HH/` |
 
+Each fetch writes its own file, named with the fetch's minute and second (`tfl_disruptions_MMSS.ndjson`, `weather_data_MMSS.ndjson`), so nothing is ever overwritten. Until Dec 2026 both feeds used one fixed name per hour folder, so TfL's :30 fetch overwrote the :00 one and half of all TfL fetches were lost; dbt had already read some of them, which is why `stg_tfl__disruptions` holds rows that landing no longer does. The bucket's 7-day soft delete is the only copy of an overwritten file.
+
 Full trigger names are `rmgpgab-tfl-analytics-pipeline-europe-west1-GKyle23-tfl` and `…-weather`. The TfL service kept the original service name (`tfl-analytics-pipeline`), which is also the repo name, so don't read it as covering both feeds.
 
 ### How a deploy works

@@ -63,14 +63,21 @@ def clean_data(records):
     return cleaned
 
 
+def blob_name_for(now):
+    # One file per fetch. The service runs every 30 minutes, so a fixed name
+    # per hour folder made the :30 fetch overwrite the :00 one. Minute and
+    # second keep every fetch (and any manual run) in its own file; the
+    # landing table reads tfl_disruptions*, so any name here is picked up.
+    return f"tfl_disruptions/{now:%Y/%m/%d/%H}/tfl_disruptions_{now:%M%S}.ndjson"
+
+
 def upload_to_gcs(cleaned_records):
     print(">>> ENTERED UPLOAD", flush=True)
     try:
         client = storage.Client()
         bucket = client.bucket(BUCKET_NAME)
 
-        timestamp = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y/%m/%d/%H")
-        blob_name = f"tfl_disruptions/{timestamp}/tfl_disruptions.json"
+        blob_name = blob_name_for(dt.datetime.now(tz=dt.timezone.utc))
         blob = bucket.blob(blob_name)
 
         ndjson_string = "\n".join(json.dumps(r) for r in cleaned_records)

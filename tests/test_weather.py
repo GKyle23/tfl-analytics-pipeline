@@ -87,3 +87,12 @@ def test_flatten_to_ndjson_longer_non_time_array_silently_drops_extra_values(rea
     # silently tolerated rather than flagged, unlike the shorter-array case.
     assert len(rows) == len(real_response["hourly"]["time"])
     assert all(row["temperature_2m"] != 999.0 for row in rows)
+
+
+def test_manual_run_does_not_overwrite_the_scheduled_fetch():
+    import datetime as dt
+    scheduled = weather.blob_name_for(dt.datetime(2026, 12, 16, 9, 5, 2, tzinfo=dt.timezone.utc))
+    manual = weather.blob_name_for(dt.datetime(2026, 12, 16, 9, 47, 10, tzinfo=dt.timezone.utc))
+    assert scheduled != manual
+    # The hour folder must stay: dbt parses YYYY/MM/DD/HH from it.
+    assert scheduled == "weather_forecast_data/2026/12/16/09/weather_data_0502.ndjson"
