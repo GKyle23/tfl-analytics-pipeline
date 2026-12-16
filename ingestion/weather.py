@@ -33,9 +33,11 @@ def fetch_weather_data():
     return resp.json()
 
 
-def flatten_to_ndjson(data):
+def flatten_to_ndjson(data, now=None):
     hourly = data["hourly"]
-    fetched_at = dt.datetime.now(tz=dt.timezone.utc).isoformat()
+    # main() passes the same `now` it uses for the file name, so fetched_at
+    # and the hour folder (which dbt parses for old files) always agree.
+    fetched_at = (now or dt.datetime.now(tz=dt.timezone.utc)).isoformat()
 
     rows = []
     for i, ts in enumerate(hourly["time"]):
@@ -60,11 +62,11 @@ def blob_name_for(now):
     return f"weather_forecast_data/{now:%Y/%m/%d/%H}/weather_data_{now:%M%S}.ndjson"
 
 
-def upload_to_gcs(ndjson_string):
+def upload_to_gcs(ndjson_string, now=None):
     client = storage.Client()
     bucket = client.bucket(BUCKET_NAME)
 
-    blob_name = blob_name_for(dt.datetime.now(tz=dt.timezone.utc))
+    blob_name = blob_name_for(now or dt.datetime.now(tz=dt.timezone.utc))
 
     logging.info("Uploading to gs://%s/%s", BUCKET_NAME, blob_name)
 
@@ -76,12 +78,13 @@ def upload_to_gcs(ndjson_string):
 
 
 def main(request=None, dry_run=False):
+    now = dt.datetime.now(tz=dt.timezone.utc)  # one timestamp for fetched_at and the file path
     raw_data = fetch_weather_data()
-    ndjson = flatten_to_ndjson(raw_data)
+    ndjson = flatten_to_ndjson(raw_data, now)
     if dry_run:
         print(f"Would upload {len(ndjson.splitlines())} rows")
         return "Dry run: nothing uploaded."
-    upload_to_gcs(ndjson)
+    upload_to_gcs(ndjson, now)
     return "Weather data fetched, cleaned, and uploaded to GCS."
 
 if __name__ == "__main__":

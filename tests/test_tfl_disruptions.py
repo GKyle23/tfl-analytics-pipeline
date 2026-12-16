@@ -142,3 +142,16 @@ def test_two_fetches_in_the_same_hour_get_different_files():
     assert first == "tfl_disruptions/2026/12/16/09/tfl_disruptions_0038.ndjson"
     # Stays under the prefix the landing table reads (tfl_disruptions*).
     assert second.startswith("tfl_disruptions/2026/12/16/09/")
+
+
+def test_fetched_at_and_file_path_share_one_timestamp(real_records, monkeypatch):
+    # A fetch at 09:59:59.9 must not get fetched_at 09:59 but land in the
+    # 10:00 folder: main() takes one timestamp and uses it for both.
+    import datetime as dt
+    uploads = []
+    monkeypatch.setattr(tfl_disruptions, "fetch_tfl_data", lambda: real_records)
+    monkeypatch.setattr(tfl_disruptions, "upload_to_gcs", lambda rows, now: uploads.append((rows, now)))
+    tfl_disruptions.main()
+    rows, now = uploads[0]
+    assert all(r["fetched_at"] == now.isoformat() for r in rows)
+    assert tfl_disruptions.blob_name_for(now).startswith(f"tfl_disruptions/{now:%Y/%m/%d/%H}/")

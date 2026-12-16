@@ -96,3 +96,14 @@ def test_manual_run_does_not_overwrite_the_scheduled_fetch():
     assert scheduled != manual
     # The hour folder must stay: dbt parses YYYY/MM/DD/HH from it.
     assert scheduled == "weather_forecast_data/2026/12/16/09/weather_data_0502.ndjson"
+
+
+def test_fetched_at_and_file_path_share_one_timestamp(real_response, monkeypatch):
+    import datetime as dt
+    uploads = []
+    monkeypatch.setattr(weather, "fetch_weather_data", lambda: real_response)
+    monkeypatch.setattr(weather, "upload_to_gcs", lambda body, now: uploads.append((body, now)))
+    weather.main()
+    body, now = uploads[0]
+    assert all(json.loads(line)["fetched_at"] == now.isoformat() for line in body.splitlines())
+    assert weather.blob_name_for(now).startswith(f"weather_forecast_data/{now:%Y/%m/%d/%H}/")

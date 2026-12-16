@@ -44,8 +44,10 @@ def clean_record(record, now_iso):
     }
 
 
-def clean_data(records):
-    now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+def clean_data(records, now=None):
+    # main() passes the same `now` it uses for the file name, so fetched_at
+    # and the hour folder can never disagree across an hour boundary.
+    now_iso = (now or dt.datetime.now(dt.timezone.utc)).isoformat()
     cleaned = []
 
     for r in records:
@@ -71,13 +73,13 @@ def blob_name_for(now):
     return f"tfl_disruptions/{now:%Y/%m/%d/%H}/tfl_disruptions_{now:%M%S}.ndjson"
 
 
-def upload_to_gcs(cleaned_records):
+def upload_to_gcs(cleaned_records, now=None):
     print(">>> ENTERED UPLOAD", flush=True)
     try:
         client = storage.Client()
         bucket = client.bucket(BUCKET_NAME)
 
-        blob_name = blob_name_for(dt.datetime.now(tz=dt.timezone.utc))
+        blob_name = blob_name_for(now or dt.datetime.now(tz=dt.timezone.utc))
         blob = bucket.blob(blob_name)
 
         ndjson_string = "\n".join(json.dumps(r) for r in cleaned_records)
@@ -95,12 +97,13 @@ def upload_to_gcs(cleaned_records):
 
 
 def main(request=None, dry_run=False):
+    now = dt.datetime.now(tz=dt.timezone.utc)  # one timestamp for fetched_at and the file path
     raw_data = fetch_tfl_data()
-    cleaned = clean_data(raw_data)
+    cleaned = clean_data(raw_data, now)
     if dry_run:
         print(f"Would upload {len(cleaned)} rows")
         return "Dry run: nothing uploaded."
-    upload_to_gcs(cleaned)
+    upload_to_gcs(cleaned, now)
     return "TFL Disruptions data fetched, cleaned, and uploaded to GCS."
 
 
