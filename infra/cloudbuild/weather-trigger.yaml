@@ -49,7 +49,7 @@ build:
     _FUNCTION_TARGET: main
     _PLATFORM: managed
     _SERVICE_NAME: weather-ingest
-    _TRIGGER_ID: e6f12d79-b42e-4d3b-9148-657558d662f7
+    _TRIGGER_ID: 60d94080-ccb7-4b91-8db8-75a5fce57bbd
   tags:
   - gcp-cloud-build-deploy-cloud-run
   - gcp-cloud-build-deploy-cloud-run-managed
@@ -71,7 +71,7 @@ substitutions:
   _FUNCTION_TARGET: main
   _PLATFORM: managed
   _SERVICE_NAME: weather-ingest
-  _TRIGGER_ID: e6f12d79-b42e-4d3b-9148-657558d662f7
+  _TRIGGER_ID: 60d94080-ccb7-4b91-8db8-75a5fce57bbd
 tags:
 - gcp-cloud-build-deploy-cloud-run
 - gcp-cloud-build-deploy-cloud-run-managed
