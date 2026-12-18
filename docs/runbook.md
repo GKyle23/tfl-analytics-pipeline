@@ -15,7 +15,7 @@ Full trigger names are `rmgpgab-tfl-analytics-pipeline-europe-west1-GKyle23-tfl`
 
 ### How a deploy works
 
-Both triggers fire on a push to `main` that touches `ingestion/**`, `requirements.txt` or `runtime.txt` (`includedFiles`). Changes to `dbt/`, `sql/`, `docs/` or `tests/` do not redeploy ingestion (`dbt/` has its own trigger, see "Deploy dbt"). Each trigger runs the same three build steps:
+Both triggers fire on a push to `main` that touches `ingestion/**`, `requirements.txt` or `runtime.txt` (`includedFiles`). Changes to `dbt/`, `docs/` or `tests/` do not redeploy ingestion (`dbt/` has its own trigger, see "Deploy dbt"). Each trigger runs the same three build steps:
 
 1. `pack build` with `GOOGLE_FUNCTION_SOURCE=ingestion/<script>.py` and `GOOGLE_FUNCTION_TARGET=main` (the buildpack picks which file the service runs).
 2. Push the image to Artifact Registry (`cloud-run-source-deploy`).
@@ -170,65 +170,13 @@ gcloud run jobs add-iam-policy-binding dbt-build --project $PROJECT --region $RE
   --member serviceAccount:$SA --role roles/run.invoker
 ```
 
-### Cutover from the legacy queries (done)
+### Cutover from the legacy queries (done, cleaned up)
 
-dbt now owns `staging.stg_tfl__disruptions`, `staging.stg_tfl__disruptions__history`, `staging.stg_weather__hourly` and `core.core_tfl__disruptions__weather`. The four legacy BigQuery scheduled queries are **disabled, not deleted**, and the old tables were renamed with a `_legacy` suffix in the same datasets, so cutover can be reversed:
-
-1. Re-enable the scheduled queries (Scheduled queries → Enable, or `disabled=false` on the transfer config).
-2. Rename each `*_legacy` table back to its original name (`ALTER TABLE ... RENAME TO ...`), after dropping or renaming the dbt table that took the name.
-3. Roll the `dbt-build` job back to an earlier image.
-
-Differences to know about: the legacy tables had duplicate keys from their bootstrap load; the dbt tables have one row per key, enforced by `unique` tests. The dbt disruptions model coalesces `fetched_at` to `created` for about 4,000 historical landing rows that predate the column; the legacy SQL did not.
-
-Cleanup still to do once things have been quiet for a while: drop the `*_legacy` tables, the old `*_dbt` tables, `staging.stg_tfl__disruptions_merge` (the model's table before it was aliased) and `staging.snap_tfl__disruptions` (a dbt snapshot that duplicated the history model and has been removed), delete the four scheduled queries, and delete `sql/`.
+dbt owns `staging.stg_tfl__disruptions`, `staging.stg_tfl__disruptions__history`, `staging.stg_weather__hourly` and `core.core_tfl__disruptions__weather`. Before dbt, four BigQuery scheduled queries built these tables from SQL in `sql/`. They were disabled at cutover (4 Dec 2026) and, with the `*_legacy` and `*_dbt` tables, `stg_tfl__disruptions_merge` and `snap_tfl__disruptions`, deleted in December 2026. The SQL is in git history before the cleanup PR if it is ever needed for reference; there is no longer a rollback to the scheduled queries.
 
 ### `bq` CLI on Windows (Git Bash)
 
 If `bq` fails with `python3.14: command not found`, set `CLOUDSDK_PYTHON` to the real interpreter (a user environment variable, plus `export CLOUDSDK_PYTHON=...` in `~/.bashrc` for Git Bash). PowerShell is unaffected.
-
-## Scheduled queries (legacy, disabled)
-
-These were replaced by the dbt job (see "Cutover from the legacy queries") and are kept only as a way back. They are BigQuery scheduled queries (Data Transfer Service) in `tfl-data-pipeline-stg`, region `us-central1`:
-
-| Order | Scheduled query | SQL file | Cadence | Writes |
-|---|---|---|---|---|
-| 1 | Disruptions history insert | `stg_tfl__disruptions__history_insert.sql` | every 30 min (:05, :35) | `staging.stg_tfl__disruptions__history` |
-| 2 | Disruptions merge | `stg_tfl__disruptions_merge.sql` | every 30 min (:12, :42) | `staging.stg_tfl__disruptions` |
-| 3 | Weather hourly rebuild | `stg_weather__hourly_bootstrap.sql` | hourly (:29) | `staging.stg_weather__hourly` |
-| 4 | Core join rebuild | `core_tfl__disruptions__weather.sql` | hourly (:30) | `core.core_tfl__disruptions__weather` |
-
-To inspect runs:
-
-```sql
-SELECT creation_time, statement_type, destination_table.table_id, state, error_result.message
-FROM `tfl-data-pipeline-stg`.`region-us-central1`.INFORMATION_SCHEMA.JOBS_BY_PROJECT
-WHERE EXISTS (SELECT 1 FROM UNNEST(labels) l WHERE l.key = 'data_source_id')
-  AND creation_time > TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 1 DAY)
-ORDER BY creation_time DESC;
-```
-
-To change a transformation: edit the file in `sql/`, open the scheduled query in the BigQuery console → Scheduled queries → Edit, paste the new SQL. There is no automated sync.
-
-## Run transformations manually (legacy SQL)
-
-Superseded by dbt: run `gcloud run jobs execute dbt-build` (or `cd dbt && dbt build` locally). The steps below are the legacy path and would write over dbt's tables, so don't use them while the cutover stands.
-
-Order matters. Run against the target environment's project.
-
-1. **First time only** — bootstraps:
-   - `sql/staging/tfl/stg_tfl__disruptions_bootstrap.sql`
-   - `sql/staging/tfl/stg_tfl__disruptions__history_bootstrap.sql`
-2. **Every run:**
-   - `sql/staging/tfl/stg_tfl__disruptions_merge.sql`
-   - `sql/staging/tfl/stg_tfl__disruptions__history_insert.sql`
-   - `sql/staging/weather/stg_weather__hourly_bootstrap.sql` (full rebuild)
-   - `sql/core/core_tfl__disruptions__weather.sql` (full rebuild)
-
-```bash
-bq query --project_id=tfl-data-pipeline-stg --use_legacy_sql=false < sql/staging/tfl/stg_tfl__disruptions_merge.sql
-```
-
-The MERGE and history INSERT are idempotent: re-running them does not duplicate rows. Both read only the last 7 days of `landing` by `fetched_at`.
 
 ## Backfill
 
@@ -265,4 +213,3 @@ SELECT MAX(fetched_at) FROM `tfl-data-pipeline.landing.tfl-disruptions-raw`;
 - There is no CI running `dbt build` on pull requests: a broken model is only caught by the first scheduled run after merge (the deploy trigger builds the image but doesn't run dbt). A failed run only shows as a failed execution; nothing alerts on it.
 - `TFL_APP_KEY` is a plain-text environment variable on the TfL service. Move it to Secret Manager (`--set-secrets`) and rotate the key.
 - A stalled feed now fails the dbt job (source freshness, error after 6 hours), but nothing alerts on failed executions yet: add an alert on `dbt-build` failures so it is noticed in hours, not days.
-- The `*_legacy` tables (old duplicate-key data), the unused `*_dbt` tables, `stg_tfl__disruptions_merge` and `snap_tfl__disruptions` still exist until the cleanup noted under "Cutover from the legacy queries".
