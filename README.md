@@ -107,7 +107,6 @@ ingestion/
 notebooks/
 └── tfl-api-explore.py  # API exploration only; not deployed
 
-sql/                    # legacy scheduled-query SQL, kept for rollback only; to be deleted
 tests/                  # pytest for ingestion
 
 requirements.txt        # runtime (Cloud Run ingestion)
@@ -126,8 +125,6 @@ Ingestion runs once, in prod. Dev and staging build their own `staging` / `core`
 ### Orchestration
 
 Ingestion is triggered by Cloud Scheduler → Cloud Run (prod). Transformations run as a dbt build on a Cloud Run Job (`dbt-build`, every 30 min at :12 and :42), triggered by Cloud Scheduler; see `dbt/` and `docs/runbook.md`. Landing tables are external tables over the GCS archive, so there is no load step: new files are visible to the next dbt run.
-
-The BigQuery scheduled queries that ran the transformations before dbt are disabled and kept only as a rollback path (`sql/`, see the runbook).
 
 - `main` → stable; feature branches → development
 
