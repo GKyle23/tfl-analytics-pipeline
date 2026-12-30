@@ -1,0 +1,25 @@
+{
+  "displayName": "Scheduler attempts failing: dbt-build-30min",
+  "documentation": {
+    "content": "Cloud Scheduler job `dbt-build-30min` in tfl-data-pipeline-stg logged a failed attempt. A 403/PERMISSION_DENIED usually means the invoker lost `roles/run.invoker`; 404 a wrong URL; DEADLINE_EXCEEDED a slow or hung service.",
+    "mimeType": "text/markdown"
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "dbt-build-30min attempt failed",
+      "conditionMatchedLog": {
+        "filter": "resource.type=\"cloud_scheduler_job\" AND resource.labels.job_id=\"dbt-build-30min\" AND severity>=ERROR"
+      }
+    }
+  ],
+  "alertStrategy": {
+    "notificationRateLimit": {
+      "period": "3600s"
+    },
+    "autoClose": "86400s"
+  },
+  "notificationChannels": [
+    "projects/tfl-data-pipeline-stg/notificationChannels/16166612084196521283"
+  ]
+}

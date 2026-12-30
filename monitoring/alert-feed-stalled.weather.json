@@ -1,0 +1,33 @@
+{
+  "displayName": "Feed stalled: no new raw files in weather-data-pipeline-raw",
+  "documentation": {
+    "content": "No object has been written to `gs://weather-data-pipeline-raw` for 135 minutes (60-minute cadence). The feed's schedule, service or upstream API has stopped. Run the pipeline skill `pipeline-health`, then `feed-down`.",
+    "mimeType": "text/markdown"
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "No WriteObject on weather-data-pipeline-raw for 135 minutes (60-minute cadence)",
+      "conditionAbsent": {
+        "filter": "resource.type = \"gcs_bucket\" AND resource.labels.bucket_name = \"weather-data-pipeline-raw\" AND metric.type = \"storage.googleapis.com/api/request_count\" AND metric.labels.method = \"WriteObject\" AND metric.labels.response_code = \"OK\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "300s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM"
+          }
+        ],
+        "duration": "8100s",
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "86400s"
+  },
+  "notificationChannels": [
+    "projects/tfl-data-pipeline/notificationChannels/9315511377042426208"
+  ]
+}
