@@ -25,6 +25,8 @@ WITH disruptions AS (
         category,
         affectedStops,
         created,
+        -- NULL on rows written before the column existed, all of which had a real created
+        COALESCE(created_from_first_fetch, FALSE) AS created_from_first_fetch,
         TIMESTAMP_TRUNC(created, HOUR) AS created_hour
     FROM {{ ref('stg_tfl__disruptions') }}
 
@@ -45,6 +47,7 @@ weather AS (
 SELECT
     d.disruption_key,
     d.created,
+    d.created_from_first_fetch,
     d.last_update,
     d.description,
     d.type,

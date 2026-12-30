@@ -3,6 +3,7 @@
         materialized='incremental',
         unique_key=['disruption_key', 'last_update'],
         incremental_strategy='merge',
+        on_schema_change='append_new_columns',
         partition_by={
             'field': 'fetched_at',
             'data_type': 'timestamp',
