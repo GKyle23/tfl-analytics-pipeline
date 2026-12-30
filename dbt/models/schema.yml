@@ -18,9 +18,11 @@ models:
           - unique
           - not_null
       - name: created
-        description: "When the disruption was created (event time, partition column). Rows without it are dropped."
+        description: "When the disruption was created (event time, partition column). TfL sends real-time line status disruptions (tube, Elizabeth line, Overground, DLR) without it; for those it is the first fetch of an unbroken run of fetches with the same type and description (see docs/data_model.md)."
         data_tests:
           - not_null
+      - name: created_from_first_fetch
+        description: "TRUE when created is the first fetch that showed the disruption rather than TfL's own time. NULL on rows written before the column was added, which all had TfL's time."
       - name: last_update
         description: "When TfL last updated the disruption. Nullable."
       - name: description
@@ -108,4 +110,8 @@ models:
       - name: disruption_key
         data_tests:
           - unique
+          - not_null
+      - name: created_from_first_fetch
+        description: "TRUE when created is the first fetch that showed the disruption (line status disruptions TfL sends without a created time), so it is accurate to the 30-minute fetch, not the minute."
+        data_tests:
           - not_null

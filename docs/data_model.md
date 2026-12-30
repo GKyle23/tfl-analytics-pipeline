@@ -20,6 +20,13 @@ landing.weather-raw ────────────────────
 
 The TfL disruption endpoint has no stable id. `created` + `type` + `description` is the best available natural key. Known limitation: if TfL edits a description in place, the hash changes and the disruption appears as a new row; the old row is never updated or closed.
 
+**Line status disruptions without `created`.** TfL sends real-time line status disruptions (tube, Elizabeth line, Overground, DLR; `category = 'realtime'`) with no `created` or `lastUpdate`. They used to be dropped, which was 2–31% of rows a day in December 2026. Now `created` is taken from the fetches. It is the first fetch of an unbroken run of fetches carrying the same type and description, where a gap of more than 90 minutes starts a new run, and `created_from_first_fetch` is TRUE.
+
+- **Why the whole of landing:** runs are computed over all of it, not the incremental window, so a key never depends on the look-back. No run has lasted 7 days.
+- **Accuracy:** `created` is accurate to the 30-minute fetch, not the minute.
+- **Wording changes:** TfL rewords line status often (about 40% of runs appear in a single fetch), and each wording is its own disruption, the same limitation as above.
+- **Not recovered:** about 450 early landing rows have neither `created` nor `fetched_at`. They are still dropped.
+
 ## Tables
 
 | Table | Grain | Materialisation | Partition / cluster |
