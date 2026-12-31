@@ -41,7 +41,7 @@ On Windows, `bq` in Git Bash needs `CLOUDSDK_PYTHON` set (see the runbook).
 ## Known issues
 
 - `TFL_APP_KEY` is a plain-text environment variable on the TfL service; it belongs in Secret Manager.
-- Nothing alerts on a failed `dbt-build` execution or a stalled feed.
+- Alerts (since 30 Dec 2026) email the pipeline owner on a stalled feed, a failed or missing `dbt-build` run, and a failed `dbt-build-30min` attempt. Definitions are in `monitoring/`; see the runbook's Alerts section.
 - The ingestion services run as the default compute service account.
 - TfL disruptions has no raw files (so no data, and no historical API to recover it) for 17 Dec 2025 – 23 Feb 2026, 28 Feb – 23 Apr, 25 Jun – 27 Oct and 20–24 Nov 2026. The weather gaps fall at other times; the pattern fits the two ingestion triggers once sharing one Cloud Run service, so whichever deployed last ran.
 - Weather files from 24 Jun to 30 Jul 2026 (876 files) carry a different grid point (51.5, -0.25) from the rest (51.51147, -0.13078); staging dedupes on the hour only.

@@ -73,7 +73,7 @@ A `200` from the Scheduler job does not prove a feed works: it only means the se
 
 dbt runs as a Cloud Run **Job** (not a service: it runs to completion and exits). Each run does `dbt build`, then `dbt source freshness` (see `dbt/run.sh`); the execution fails if either fails, so a landing feed that is more than 6 hours stale fails the job even when the models built. The `cloud` target in `dbt/profiles.yml` reads `DBT_GCP_PROJECT` and writes each model to its `+schema` (`staging`, `core`) using the job's service account. `dev` (the default) writes everything to `dbt_dev` using your own login. See `dbt/macros/generate_schema_name.sql`.
 
-**Status:** the job `dbt-build` exists in `tfl-data-pipeline-stg` (`us-central1`) and runs every 30 minutes (:12 and :42 UTC) via the Scheduler job `dbt-build-30min`. It builds all models and their tests (19 nodes) and checks freshness of the 2 landing sources. The job runs an image tagged by commit; see "Build and deploy".
+**Status:** the job `dbt-build` exists in `tfl-data-pipeline-stg` (`us-central1`) and runs every 30 minutes (:12 and :42 UTC) via the Scheduler job `dbt-build-30min`. It builds all models and their tests (21 nodes) and checks freshness of the 2 landing sources. The job runs an image tagged by commit; see "Build and deploy".
 
 ```bash
 PROJECT=tfl-data-pipeline-stg        # project dbt writes to
@@ -205,11 +205,26 @@ GROUP BY 1, 2 HAVING c > 1;
 SELECT MAX(fetched_at) FROM `tfl-data-pipeline.landing.tfl-disruptions-raw`;
 ```
 
+## Alerts
+
+Cloud Monitoring policies, created 30 Dec 2026, email the address on the `Pipeline alerts` notification channel in each project. The definitions are in `monitoring/`; a policy can only use a channel in its own project.
+
+| Policy | Project | Fires when |
+|---|---|---|
+| Feed stalled: `tfl-data-pipeline-raw` | prod | no successful write to the bucket for 75 min (30-min cadence) |
+| Feed stalled: `weather-data-pipeline-raw` | prod | no successful write for 135 min (hourly cadence) |
+| dbt job failed: `dbt-build` | stg | an execution fails (model or test error, or source freshness error) |
+| dbt job not running: `dbt-build` | stg | no execution finishes for 75 min (paused or broken schedule) |
+| Scheduler attempts failing: `dbt-build-30min` | stg | an attempt logs an error (the schedule has no retries) |
+
+The feed schedules have retries (TfL 2; weather 2, with a 300 s deadline since 30 Dec 2026), so their single failed attempts are left to the stall alerts rather than paging on blips that recover.
+
+To change a policy, edit its file, then replace it: `gcloud monitoring policies list --project P` for its name, then `gcloud monitoring policies update NAME --policy-from-file=FILE`. To add one: `gcloud monitoring policies create --project P --policy-from-file=FILE`. The `dbt job failed` alert was tested on 30 Dec 2026 with a run given an invalid flag (`--args=--no-such-flag`), which fails before touching any table.
+
 ## Known gaps
 
 - No landing external-table DDL in the repo yet.
 - `core_tfl__disruptions__weather` is a full rebuild; make it incremental when volume warrants.
 - No reject table; uncastable rows are silently dropped at staging.
-- There is no CI running `dbt build` on pull requests: a broken model is only caught by the first scheduled run after merge (the deploy trigger builds the image but doesn't run dbt). A failed run only shows as a failed execution; nothing alerts on it.
+- There is no CI running `dbt build` on pull requests: a broken model is only caught by the first scheduled run after merge (the deploy trigger builds the image but doesn't run dbt). A failed run raises the `dbt job failed` alert (see Alerts).
 - `TFL_APP_KEY` is a plain-text environment variable on the TfL service. Move it to Secret Manager (`--set-secrets`) and rotate the key.
-- A stalled feed now fails the dbt job (source freshness, error after 6 hours), but nothing alerts on failed executions yet: add an alert on `dbt-build` failures so it is noticed in hours, not days.

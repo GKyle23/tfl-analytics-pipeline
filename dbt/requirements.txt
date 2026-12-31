@@ -1,1 +1,3 @@
 dbt-bigquery==1.12.1
+# dbt-bigquery allows pre-release dbt-core (>=1.10.0rc0), so pin a stable one
+dbt-core==1.12.8

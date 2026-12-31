@@ -1,0 +1,33 @@
+{
+  "displayName": "dbt job not running: dbt-build",
+  "documentation": {
+    "content": "No `dbt-build` execution in tfl-data-pipeline-stg has finished (succeeded or failed) for 75 minutes (30-minute cadence). The schedule `dbt-build-30min` is probably paused or deleted, or executions are hanging. Check `gcloud scheduler jobs describe dbt-build-30min --project tfl-data-pipeline-stg --location us-central1` and `gcloud run jobs executions list --job dbt-build --project tfl-data-pipeline-stg --region us-central1`.",
+    "mimeType": "text/markdown"
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "No finished dbt-build execution for 75 minutes",
+      "conditionAbsent": {
+        "filter": "resource.type = \"cloud_run_job\" AND resource.labels.job_name = \"dbt-build\" AND metric.type = \"run.googleapis.com/job/completed_execution_count\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "300s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM"
+          }
+        ],
+        "duration": "4500s",
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "86400s"
+  },
+  "notificationChannels": [
+    "projects/tfl-data-pipeline-stg/notificationChannels/16166612084196521283"
+  ]
+}

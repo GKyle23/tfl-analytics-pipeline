@@ -1,0 +1,35 @@
+{
+  "displayName": "dbt job failed: dbt-build",
+  "documentation": {
+    "content": "A `dbt-build` execution in tfl-data-pipeline-stg failed. Find it with `gcloud run jobs executions list --job dbt-build --project tfl-data-pipeline-stg --region us-central1`, then read its logs. The pipeline skill `feed-down` walks the rest.",
+    "mimeType": "text/markdown"
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "dbt-build execution failed",
+      "conditionThreshold": {
+        "filter": "resource.type = \"cloud_run_job\" AND resource.labels.job_name = \"dbt-build\" AND metric.type = \"run.googleapis.com/job/completed_execution_count\" AND metric.labels.result = \"failed\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "300s",
+            "perSeriesAligner": "ALIGN_SUM",
+            "crossSeriesReducer": "REDUCE_SUM"
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "0s",
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "86400s"
+  },
+  "notificationChannels": [
+    "projects/tfl-data-pipeline-stg/notificationChannels/16166612084196521283"
+  ]
+}
