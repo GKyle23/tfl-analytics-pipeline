@@ -26,7 +26,14 @@ def fetch_weather_data():
         ],
         "past_days": 1,
         "forecast_days": 1,
-        "timezone": "UTC"
+        "timezone": "UTC",
+        # Pin the model and the elevation used for height correction, so
+        # Open-Meteo can't switch them under us. Its default (best_match) moved
+        # to another model and grid point between 24 Jun and 30 Jul 2026.
+        # ukmo_seamless is what best_match returned here on 30 Dec 2026, with
+        # identical values (grid cell 51.51147, -0.13078; elevation 16 m).
+        "models": "ukmo_seamless",
+        "elevation": 16
     }
     resp = http_client.get(url, params=params)
     logging.info("Weather API status %s", resp.status_code)

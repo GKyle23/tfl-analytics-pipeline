@@ -107,3 +107,20 @@ def test_fetched_at_and_file_path_share_one_timestamp(real_response, monkeypatch
     body, now = uploads[0]
     assert all(json.loads(line)["fetched_at"] == now.isoformat() for line in body.splitlines())
     assert weather.blob_name_for(now).startswith(f"weather_forecast_data/{now:%Y/%m/%d/%H}/")
+
+
+def test_fetch_pins_the_model_and_elevation(monkeypatch):
+    # Without these, Open-Meteo picks the model and grid point itself, and the
+    # stored series silently changes source (as it did 24 Jun - 30 Jul 2026).
+    calls = []
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {}
+
+    monkeypatch.setattr(weather.http_client, "get", lambda url, params: calls.append(params) or FakeResponse())
+    weather.fetch_weather_data()
+    assert calls[0]["models"] == "ukmo_seamless"
+    assert calls[0]["elevation"] == 16
